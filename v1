@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>RX Combiner - Both Eyes Shared Over RX</title>
+<style>
+  body { font-family: Helvetica, Arial, system-ui; padding:20px; background:#fff; }
+  h2 { text-align:center; margin-bottom:12px; }
+  table { border-collapse: collapse; margin:0 auto; }
+  th, td { border:1px solid #999; padding:8px 12px; text-align:center; min-width:110px; }
+  th { background:#f2f2f2; }
+  input { width:90px; padding:6px; text-align:center; font-family:inherit; }
+  .now td { background: #c7d2e0; }
+  .overSph td { background: #e2e2e2; }
+  .overCyl td { background: #bfc0c0; }
+  .rounded td { background: #aec9ae; }
+  .difference td { background: #f9f1d1; }
+  .dash { color:#444; font-weight:bold; }
+  .readonlyText { background:#fff; border:0; font-weight:bold; font-family: inherit; }
+  .eye-label { font-weight:bold; text-align:left; }
+</style>
+</head>
+<body>
+<h2>RX Combiner - Both Eyes Shared Over RX</h2>
+<table>
+<tr><th></th><th>Sphere</th><th>Cylinder</th><th>Axis</th><th>Spherical Equivalent</th></tr>
+
+<!-- Now RX Right Eye -->
+<tr class="now">
+  <td class="eye-label">Now RX Right</td>
+  <td><input id="R-now-sph" placeholder="+0.00"></td>
+  <td><input id="R-now-cyl" placeholder="+0.00"></td>
+  <td><input id="R-now-axis" placeholder="0"></td>
+  <td id="R-now-se">—</td>
+</tr>
+
+<!-- Now RX Left Eye -->
+<tr class="now">
+  <td class="eye-label">Now RX Left</td>
+  <td><input id="L-now-sph" placeholder="+0.00"></td>
+  <td><input id="L-now-cyl" placeholder="+0.00"></td>
+  <td><input id="L-now-axis" placeholder="0"></td>
+  <td id="L-now-se">—</td>
+</tr>
+
+<!-- Over Rx Sphere -->
+<tr class="overSph">
+  <td>Over RX Sphere (Both Eyes)</td>
+  <td><input id="ors-sph" placeholder="+0.00"></td>
+  <td class="dash">—</td>
+  <td class="dash">—</td>
+  <td class="dash">—</td>
+</tr>
+
+<!-- Over Rx Cylinder -->
+<tr class="overCyl">
+  <td>Over RX Cylinder (Both Eyes)</td>
+  <td id="orc-sph-text" class="readonlyText">—</td>
+  <td><input id="orc-cyl" placeholder="+0.00"></td>
+  <td><input id="orc-axis" placeholder="0"></td>
+  <td class="dash">—</td>
+</tr>
+
+<!-- Rounded RX Right Eye -->
+<tr class="rounded">
+  <td class="eye-label">Rounded RX Right</td>
+  <td id="R-round-sph"></td>
+  <td id="R-round-cyl"></td>
+  <td id="R-round-axis"></td>
+  <td id="R-round-se"></td>
+</tr>
+
+<!-- Rounded RX Left Eye -->
+<tr class="rounded">
+  <td class="eye-label">Rounded RX Left</td>
+  <td id="L-round-sph"></td>
+  <td id="L-round-cyl"></td>
+  <td id="L-round-axis"></td>
+  <td id="L-round-se"></td>
+</tr>
+
+<!-- Difference -->
+<tr class="difference">
+  <td>Difference (Rounded – Now)</td>
+  <td id="R-diff-sph">—</td>
+  <td id="R-diff-cyl">—</td>
+  <td id="R-diff-axis">—</td>
+  <td id="R-diff-se">—</td>
+</tr>
+</table>
+
+<button id="btnCombine" class="btn">Combine Both Eyes</button>
+
+<script>
+function parseNumRaw(val){if(!val) return NaN; const n=parseFloat(val.replace(/[^0-9\.\+\-]/g,"")); return isNaN(n)? NaN : n;}
+function formatDiopterDisplay(n){if(isNaN(n)) return ""; if(Math.abs(n)<0.0005)n=0; return (n>=0?"+":"")+Number(n.toFixed(2)).toFixed(2);}
+function parseAxisInput(val){if(!val) return NaN; const n=parseFloat(val.replace(/[^0-9\.\-]/g,"")); if(isNaN(n)) return NaN; return n;}
+function formatAxisDisplay(axis){if(axis===180) return "180"; if(Math.abs(axis-Math.round(axis))<1e-9) return String(Math.round(axis)); return axis.toFixed(1);}
+function roundQuarter(val){return Math.round(val*4)/4;}
+function roundAxisTo2_5(val){return Math.round(val/2.5)*2.5;}
+function toVector(s,c,axis){const a=axis*Math.PI/180; return {M:s+c/2,J0:-c/2*Math.cos(2*a),J45:-c/2*Math.sin(2*a)};}
+function fromVector(v){const J0=v.J0,J45=v.J45,c=-2*Math.sqrt(J0*J0+J45*J45); let axis=0; if(Math.abs(J0)>1e-12 || Math.abs(J45)>1e-12){axis=0.5*Math.atan2(J45,J0)*180/Math.PI; if(axis<0) axis+=180;} const s=v.M-c/2; return [s,c,axis];}
+function ensureMinusCyl(s,c,axis){if(c>1e-8){s+=c;c=-c;axis=(axis+90)%180;} if(Math.abs(s)<0.0005)s=0; if(Math.abs(c)<0.0005)c=0; if(isNaN(axis)||axis===null)axis=0; if(axis<0)axis+=180; if(axis>=180) axis=180; return [s,c,axis];}
+function axisDifference(a1,a2){let diff=Math.abs(a2-a1)%180; return diff>90?180-diff:diff;}
+
+function combineEye(prefix, ors_sph, orc_c, orc_a){
+  const ns=parseNumRaw(document.getElementById(prefix+"now-sph").value)||0;
+  const nc=parseNumRaw(document.getElementById(prefix+"now-cyl").value)||0;
+  const na=parseAxisInput(document.getElementById(prefix+"now-axis").value)||0;
+  const orc_s_auto=-0.5*orc_c;
+
+  const v1=toVector(ns,nc,na),v2=toVector(ors_sph,0,0),v3=toVector(orc_s_auto,orc_c,orc_a);
+  const totalV={M:v1.M+v2.M+v3.M,J0:v1.J0+v2.J0+v3.J0,J45:v1.J45+v2.J45+v3.J45};
+  let [s_exact,c_exact,a_exact]=fromVector(totalV);
+  [s_exact,c_exact,a_exact]=ensureMinusCyl(s_exact,c_exact,a_exact);
+  let s_round=roundQuarter(s_exact), c_round=roundQuarter(c_exact), a_round=roundAxisTo2_5(a_exact);
+  [s_round,c_round,a_round]=ensureMinusCyl(s_round,c_round,a_round);
+
+  document.getElementById(prefix+"round-sph").innerText=formatDiopterDisplay(s_round);
+  document.getElementById(prefix+"round-cyl").innerText=formatDiopterDisplay(c_round);
+  document.getElementById(prefix+"round-axis").innerText=formatAxisDisplay(a_round);
+
+  const nowSE=ns+nc/2; 
+  const roundSE=s_round+c_round/2; 
+  document.getElementById(prefix+"now-se").innerText=formatDiopterDisplay(nowSE);
+  document.getElementById(prefix+"round-se").innerText=formatDiopterDisplay(roundSE);
+
+  document.getElementById(prefix+"diff-sph").innerText=formatDiopterDisplay(s_round-ns);
+  document.getElementById(prefix+"diff-cyl").innerText=formatDiopterDisplay(c_round-nc);
+  document.getElementById(prefix+"diff-axis").innerText=formatAxisDisplay(axisDifference(a_round,na));
+  document.getElementById(prefix+"diff-se").innerText=formatDiopterDisplay(roundSE-nowSE);
+  return orc_s_auto;
+}
+
+function combine(){
+  const ors_sph=parseNumRaw(document.getElementById("ors-sph").value)||0;
+  const orc_c=parseNumRaw(document.getElementById("orc-cyl").value)||0;
+  const orc_a=parseAxisInput(document.getElementById("orc-axis").value)||0;
+  document.getElementById("orc-sph-text").innerText=orc_c===0?"—":formatDiopterDisplay(-0.5*orc_c);
+  
+  combineEye("R-", ors_sph, orc_c, orc_a);
+  combineEye("L-", ors_sph, orc_c, orc_a);
+}
+
+["R-now-sph","R-now-cyl","L-now-sph","L-now-cyl","ors-sph","orc-cyl"].forEach(id=>{
+  document.getElementById(id).addEventListener("blur",e=>{
+    const n=parseNumRaw(e.target.value);
+    e.target.value=isNaN(n)?"":formatDiopterDisplay(n);
+    combine();
+  });
+});
+["R-now-axis","L-now-axis","orc-axis"].forEach(id=>{
+  document.getElementById(id).addEventListener("blur",e=>{
+    const n=parseAxisInput(e.target.value);
+    e.target.value=isNaN(n)?"":formatAxisDisplay(n);
+    combine();
+  });
+});
+document.getElementById("btnCombine").addEventListener("click",combine);
+document.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();combine();}});
+</script>
+</body>
+</html>
